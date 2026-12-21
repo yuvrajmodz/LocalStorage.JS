@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Daylist | My tasks</title>
+  <style>
+    /* CSS: mobile aur desktop ke liye ek hi layout */
+    * { box-sizing: border-box; }
+    body { margin:0; background:#f5f6fa; color:#192442; font:16px/1.5 system-ui,sans-serif; }
+    main { width:min(720px,92%); margin:40px auto; }
+    header, .row, form, nav, footer, li { display:flex; align-items:center; gap:10px; }
+    header, .row, footer { justify-content:space-between; }
+    header { margin-bottom:24px; font-size:21px; letter-spacing:-.7px; }
+    small, footer, #empty { color:#586580; font-size:14px; letter-spacing:0; }
+    .hero { padding:26px; border-radius:22px; color:white; background:radial-gradient(circle at 94% 10%,#537cff,transparent 43%),#193eaa; }
+    h1 { font-size:32px; margin:6px 0; letter-spacing:-1px; }
+    #date { font-size:14px; color:#e0e9ff; }
+    progress { display:block; width:100%; height:8px; margin-top:16px; border:0; border-radius:10px; overflow:hidden; background:#ffffff40; accent-color:white; }
+    progress::-webkit-progress-bar { background:transparent; }
+    progress::-webkit-progress-value { background:white; }
+    progress::-moz-progress-bar { background:white; }
+    section, details { margin-top:18px; background:white; border:1px solid #e0e5ee; border-radius:20px; padding:22px; }
+    button, input { font:inherit; border-radius:10px; padding:10px 13px; }
+    button, summary, input[type=checkbox] { cursor:pointer; }
+    button { background:transparent; color:#465675; border:0; font-weight:600; font-size:14px; }
+    button:hover { background:#edf1ff; }
+    :focus-visible { outline:3px solid #829fff; outline-offset:2px; }
+    #task { flex:1; min-width:0; border:1px solid #ccd3e1; }
+    #submit { background:#2452d6; color:white; padding:13px 18px; }
+    #submit:hover { background:#193eaa; }
+    nav { margin-top:18px; gap:3px; }
+    [aria-pressed=true] { background:#eaf0ff; color:#1946c6; }
+    ul { list-style:none; padding:0; margin:14px 0 0; }
+    li { padding:14px 0; border-top:1px solid #edf0f5; gap:4px; }
+    li label { flex:1; display:flex; align-items:center; gap:12px; min-width:0; }
+    label span { overflow-wrap:anywhere; }
+    input[type=checkbox] { width:20px; height:20px; flex:none; accent-color:#2452d6; margin:0; }
+    input:checked + span { text-decoration:line-through; color:#728098; }
+    .delete { color:#b02e46; }
+    .delete:hover { background:#fff1f4; }
+    #empty { text-align:center; padding:22px 0; }
+    footer { border-top:1px solid #edf0f5; padding-top:12px; }
+    button:disabled { opacity:.5; cursor:default; background:none; }
+    summary { font-weight:650; color:#2247ab; }
+    pre { background:#14213d; color:#cde2ff; padding:16px; border-radius:12px; white-space:pre-wrap; overflow-wrap:anywhere; font-size:14px; }
+    #warning { color:#a61e38; }
+    @media(max-width:520px) {
+      main { margin:20px auto; }
+      section, details { padding:14px; }
+      form { flex-wrap:wrap; gap:6px; }
+      #task { flex-basis:55%; }
+      button, #submit { padding:11px 8px; }
+      li { font-size:15px; }
+      header small { font-size:12px; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header><strong>☑ Daylist</strong><small id="status">Browser storage</small></header>
+  <div class="hero">
+    <div id="date"></div>
+    <h1>My tasks</h1>
+    <div class="row"><span id="count" aria-live="polite"></span><b id="percent"></b></div>
+    <progress id="progress" max="100" value="0" aria-label="Tasks completed"></progress>
+  </div>
+  <p id="warning" role="alert" hidden></p>
+  <section aria-label="Task manager">
+    <!-- Form submit karne ke liye Enter bhi use kar sakte hain. -->
+    <form id="taskForm">
+      <input id="task" aria-label="Task name" placeholder="What needs doing?" maxlength="150" required autocomplete="off">
+      <button id="submit" type="submit">+ Add task</button>
+      <button id="cancel" type="button" hidden>Cancel</button>
+    </form>
+    <nav aria-label="Filter tasks">
+      <button data-filter="all" aria-pressed="true">All</button>
+      <button data-filter="pending" aria-pressed="false">Pending</button>
+      <button data-filter="done" aria-pressed="false">Completed</button>
+    </nav>
+    <ul id="list"></ul>
+    <p id="empty"></p>
+    <footer><span id="remaining"></span><button id="clear">Clear completed</button></footer>
+  </section>
+  <details>
+    <summary>Explore localStorage</summary>
+    <p>Browser mein saved value dekhne ke liye Console mein ye command chalao:</p>
+    <code>localStorage.getItem('daylist.tasks')</code>
+    <pre id="preview"></pre>
+    <small>Yahan JSON ko readable format mein dikhaya hai. Task add karo, checkbox tick karo aur page refresh karke dekho.</small>
+  </details>
+</main>
+<script>
+  // 1. DOM: HTML elements ko JavaScript se access karo.
+  const byId = id => document.getElementById(id);
+  const input = byId('task');
+  const list = byId('list');
+  const filters = document.querySelectorAll('[data-filter]');
+  const KEY = 'daylist.tasks'; // Sirf isi app ka data is key mein rahega.
+  let editingId = null;
+  let filter = 'all';
+  let invalidData = false;
+
+  byId('date').textContent = new Date().toLocaleDateString('en-IN', {
+    weekday: 'long', day: 'numeric', month: 'long'
+  });
+
+  function showWarning(message) {
+    byId('warning').hidden = false;
+    byId('warning').textContent = message;
+    byId('status').textContent = 'Not saved';
+  }
+
+  // 2. READ: getItem se string milti hai. Key nahi mili toh null milta hai.
+  function loadTasks() {
+    try {
+      const saved = localStorage.getItem(KEY);
+      if (saved === null) return [];
+
+      // JSON.parse string ko wapas JavaScript array mein badalta hai.
+      const data = JSON.parse(saved);
+      if (!Array.isArray(data) || !data.every(t => t && typeof t.text === 'string'
+          && typeof t.done === 'boolean' && typeof t.id === 'number')) {
+        throw new Error('Invalid task format');
+      }
+      return data;
+    } catch (error) {
+      invalidData = true; // Purane unreadable data ko overwrite nahi karenge.
+      showWarning('Storage read nahi hua. Changes sirf is tab mein rahenge.');
+      console.error(error);
+      return [];
+    }
+  }
+  let tasks = loadTasks();
+
+  // 3. WRITE: array badalne se localStorage apne aap update nahi hota.
+  function saveTasks() {
+    if (!invalidData) {
+      try {
+        if (tasks.length === 0) {
+          localStorage.removeItem(KEY); // Sirf apni key delete karo, clear() nahi.
+        } else {
+          const json = JSON.stringify(tasks); // Array -> JSON string
+          localStorage.setItem(KEY, json);    // String browser mein save karo
+        }
+        byId('warning').hidden = true;
+      } catch (error) {
+        showWarning('Save nahi hua. Browser ki storage settings check karo.');
+        console.error(error);
+      }
+    }
+    render();
+  }
+
+  // 4. CREATE aur UPDATE: ek hi form se add aur edit dono karenge.
+  byId('taskForm').addEventListener('submit', function(event) {
+    event.preventDefault(); // Form submit par page reload rokna hai.
+    const text = input.value.trim();
+    if (!text) { input.value = ''; input.focus(); return; }
+
+    if (editingId === null) {
+      tasks.push({ id: Date.now(), text: text, done: false });
+      setFilter('all');
+    } else {
+      const task = tasks.find(item => item.id === editingId);
+      if (task) task.text = text;
+    }
+    resetForm();
+    saveTasks();
+    input.focus();
+  });
+
+  function resetForm() {
+    editingId = null;
+    input.value = '';
+    byId('submit').textContent = '+ Add task';
+    byId('cancel').hidden = true;
+  }
+  byId('cancel').onclick = resetForm;
+
+  // 5. DELETE: filter() se selected ID ko chhodkar naya array banta hai.
+  function deleteTask(id) {
+    tasks = tasks.filter(task => task.id !== id);
+    if (editingId === id) resetForm();
+    saveTasks();
+  }
+  byId('clear').onclick = function() {
+    if (!confirm('Delete all completed tasks?')) return;
+    tasks = tasks.filter(task => !task.done);
+    if (!tasks.some(task => task.id === editingId)) resetForm();
+    saveTasks();
+  };
+
+  // 6. Filter sirf screen par dikhne wali list badalta hai, saved data nahi.
+  function setFilter(value) {
+    filter = value;
+    filters.forEach(button => {
+      button.setAttribute('aria-pressed', button.dataset.filter === filter);
+    });
+  }
+  filters.forEach(button => {
+    button.onclick = function() {
+      setFilter(button.dataset.filter);
+      render();
+    };
+  });
+
+  // 7. DOM manipulation: har task ke liye checkbox, text aur buttons banao.
+  function createRow(task) {
+    const row = document.createElement('li');
+    const label = document.createElement('label');
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.checked = task.done;
+    checkbox.onchange = function() {
+      task.done = checkbox.checked;
+      saveTasks();
+    };
+    const title = document.createElement('span');
+    title.textContent = task.text; // User input ko HTML ki tarah execute nahi karna.
+    label.append(checkbox, title);
+
+    const edit = document.createElement('button');
+    edit.textContent = 'Edit';
+    edit.onclick = function() {
+      editingId = task.id;
+      input.value = task.text;
+      byId('submit').textContent = 'Save';
+      byId('cancel').hidden = false;
+      input.focus();
+    };
+    const remove = document.createElement('button');
+    remove.textContent = 'Delete';
+    remove.className = 'delete';
+    remove.onclick = () => deleteTask(task.id);
+    row.append(label, edit, remove);
+    return row;
+  }
+
+  // 8. RENDER: current array ke hisaab se screen update karo.
+  function render() {
+    const visible = tasks.filter(task => {
+      if (filter === 'pending') return !task.done;
+      if (filter === 'done') return task.done;
+      return true;
+    });
+    list.replaceChildren();
+    visible.forEach(task => list.append(createRow(task)));
+    byId('empty').hidden = visible.length > 0;
+    byId('empty').textContent = tasks.length ? 'No tasks in this filter.' : 'Add a task above to get started.';
+
+    const completed = tasks.filter(task => task.done).length;
+    const percent = tasks.length ? Math.round(completed / tasks.length * 100) : 0;
+    byId('count').textContent = `${completed} of ${tasks.length} completed`;
+    byId('percent').textContent = percent + '%';
+    byId('progress').value = percent;
+    byId('remaining').textContent = `${tasks.length - completed} pending`;
+    byId('clear').disabled = completed === 0;
+
+    // Demo: memory wale array ki jagah actual saved value dobara read karo.
+    try {
+      const saved = localStorage.getItem(KEY);
+      byId('preview').textContent = saved === null ? 'null (key not found)' : JSON.stringify(JSON.parse(saved), null, 2);
+      if (byId('warning').hidden) byId('status').textContent = saved === null ? 'Local storage · empty' : '✓ Saved in browser';
+    } catch {
+      byId('preview').textContent = 'Cannot read saved JSON.';
+    }
+  }
+  render(); // Page open ya refresh hone par saved tasks dikhao.
+</script>
+</body>
+</html>
